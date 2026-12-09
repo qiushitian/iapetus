@@ -292,8 +292,8 @@ def make_solver_and_channel(
     *,
     channel_dict: dict | None = None,
     channel_name: str | None = None,
-    conv_1: ScalarQuantity | None = None,
-    conv_2: ScalarQuantity | None = None,
+    conv_mass: ScalarQuantity | None = None,
+    conv_length: ScalarQuantity | None = None,
     params: dict[str, Any] = {},
     **kwargs
 ) -> tuple[object, dict[str, ParticleInformationChannel]] | object:
@@ -311,9 +311,9 @@ def make_solver_and_channel(
     channel_name : str, optional, default=None
         The name used as the channel dictionary's key.
         If None, use `code.__name__`.
-    conv_1 : ScalarQuantity, optional, default=None
+    conv_mass : ScalarQuantity, optional, default=None
         The first conversion factor. If None, use `particles.mass.sum()`.
-    conv_2 : ScalarQuantity, optional, default=None
+    conv_length : ScalarQuantity, optional, default=None
         The second conversion factor.
         If None, use `np.mean(particles.position.lengths())`.
     params : dict[str, Any], default={}
@@ -345,20 +345,21 @@ def make_solver_and_channel(
     if channel_name is None:
         channel_name = code.__name__
 
-    if conv_1 is None:
-        conv_1 = particles.total_mass()
-    if conv_2 is None:
+    if conv_mass is None:
+        conv_mass = particles.total_mass()
+    if conv_length is None:
         # TODO verify, was np.mean(particles.position.lengths())
         # Seems to cause trouble when particles are not centered
-        conv_2 = particles.total_radius()
+        conv_length = particles.total_radius()
+        if conv_length.number == 0.0:
+            # TODO this is very questionable implementation here. But basically
+            # I think the only case total_radius could give 0.0 is that you
+            # only have 1 particle in system.
+            conv_length = particles.radius.sum()
 
-    converter = nbody_system.nbody_to_si(conv_1, conv_2)
+    converter = nbody_system.nbody_to_si(conv_mass, conv_length)
 
-    solver = code(converter, **kwargs)  # number_of_workers=n_workers, 
-
-    # Accuracy/timestep control for Ph4
-    # Timestep of 0.01 is a dimensionless integrator parameter
-    # gravity.parameters.timestep_parameter = 0.01
+    solver = code(converter, **kwargs)
 
     # copied the particles into the gravitational solver
     solver.particles.add_particles(particles)

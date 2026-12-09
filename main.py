@@ -25,6 +25,7 @@ import sys
 import time
 
 import astropy
+from astropy.table import QTable
 import numpy as np
 import matplotlib
 
@@ -59,18 +60,18 @@ SAVE_DIR = Path('output/')
 SOLVER_DICT = {'Ph4': Ph4, 'Symple': Symple, 'Huayno': Huayno}
 
 SOLAR_SOLVER_NAME, IAPETIAN_SOLVER_NAME = 'Ph4', 'Symple'
-N_DEBRIS = 500
-INCLINATION = 135
-DURATION = 200 | units.yr
-N_FRAMES = 1000
+N_DEBRIS = 0
+INCLINATION = 45
+DURATION = 500 | units.yr
+N_FRAMES = 10000
 N_WORKERS = None  # Only affects the Iapetian solver
 INFALL_DETECTION = True
 USE_BRIDGE = True
 BRIDGE_TIMESTEP = 2 | units.day
 BRIDGE_THREADING = None
 BRIDGE_METHOD = None  # SPLIT_4TH_S_M4
-IAPETIAN_TIMESTEP_FRACTION = None  # 50  # symple
-IAPETIAN_TIMESTEP_PARAM = None  # 0.05  # ph4
+IAPETIAN_TIMESTEP_FRACTION = None  # 10  # 50  # symple
+IAPETIAN_TIMESTEP_PARAM = None  # 0  # 0.05  # ph4
 TEST_PARTICLES = True
 EXPLICIT_SYNC = False
 GPU = False
@@ -81,12 +82,12 @@ bridge_timestep_str = \
     f'_bt{round(BRIDGE_TIMESTEP.number)}{BRIDGE_TIMESTEP.unit}' \
     if USE_BRIDGE else ''
 
-SAVE_NAME = f'{'tstp' if TEST_PARTICLES else 'mass'}' \
-    f'_{round(N_DEBRIS/1000)}k' \
-    f'_{round(DURATION.number)}{DURATION.unit}' \
-    f'_{round(INCLINATION)}deg' \
-    f'_{N_FRAMES}f' \
-    f'_nworker{N_WORKERS}' \
+SAVE_NAME = f"{'tstp' if TEST_PARTICLES else 'mass'}" \
+    + (f'_{round(N_DEBRIS / 1000)}k' if N_DEBRIS >= 1000 else f'_{N_DEBRIS}') \
+    + f'_{round(DURATION.number)}{DURATION.unit}' \
+    + f'_{round(INCLINATION)}deg' \
+    + f'_{N_FRAMES}f' \
+    + f'_nworker{N_WORKERS}' \
     + ('_infall-handled' if INFALL_DETECTION else '') \
     + (f'_{SOLAR_SOLVER_NAME}{IAPETIAN_SOLVER_NAME}' if USE_BRIDGE else f'_{IAPETIAN_SOLVER_NAME}') \
     + bridge_timestep_str \
@@ -151,6 +152,11 @@ if __name__ == '__main__':
     print(simu_params)
     for line in simu_params.splitlines(): logger.info(line)
 
+    dt = (DURATION / N_FRAMES).in_(units.day)
+    dt_str = f'Adjacent frames are {dt.in_(units.day)} apart.\n'
+    print(dt_str)
+    logger.info(dt_str)
+
     print_green('\n----- Initialization -----')
 
     rotate_x = np.deg2rad(INCLINATION)
@@ -165,14 +171,15 @@ if __name__ == '__main__':
             sun_saturn_distance = 9.5 | units.au,
             saturn_iapetus_distance = 3.56e6 | units.km
         )
-        debris_disk = make_debris_disk(
-            N_DEBRIS,
-            rotate_x = rotate_x,
-            rotate_y = rotate_y,
-            rotate_z = rotate_z,
-            test_particles=TEST_PARTICLES
-        )
-        add_particles_centered_on(system, 'iapetus', debris_disk)
+        if N_DEBRIS:
+            debris_disk = make_debris_disk(
+                N_DEBRIS,
+                rotate_x = rotate_x,
+                rotate_y = rotate_y,
+                rotate_z = rotate_z,
+                test_particles=TEST_PARTICLES
+            )
+            add_particles_centered_on(system, 'iapetus', debris_disk)
 
         iapetus_orbit_dict = get_orbit(system, 'iapetus')
         iapetus_orbital_period = (
@@ -250,16 +257,27 @@ if __name__ == '__main__':
 
     if USE_BRIDGE:
         if INFALL_DETECTION:
+            solver_table_dict = QTable()
             particle_set_list, collision_table = evolve_with_stopping_condition(
                 bridged_gravity,
                 system,
-                (channels['solar_to_particles'], channels['iapetian_to_particles']),
-                (channels['particles_to_iapetian'], channels['particles_to_solar']),
+                gravity_to_particles_channels=(
+                    channels['solar_to_particles'],
+                    channels['iapetian_to_particles']
+                ),
+                particles_to_gravity_channels=(
+                    channels['particles_to_iapetian'],
+                    channels['particles_to_solar']
+                ),
                 duration=DURATION,
                 n_frames=N_FRAMES,
                 stopping_condition=detector,
                 save_dir=save_dir,
                 code_dict={'solar': solar_solver, 'iapetian': iapetian_solver},
+                solver_table_dict={
+                    'solar': QTable(),
+                    'iapetian': QTable()
+                },
                 explicit_sync=EXPLICIT_SYNC,
                 nonstop=NONSTOP
             )
@@ -277,16 +295,21 @@ if __name__ == '__main__':
             )
     else:
         if INFALL_DETECTION:
+            solver_table = QTable()
             particle_set_list, collision_table = evolve_with_stopping_condition(
                 solver,
                 system,
-                [channels['gravity_to_particles']],
-                [channels['particles_to_gravity']],
+                gravity_to_particles_channels=channels['gravity_to_particles'],
+                particles_to_gravity_channels=channels['particles_to_gravity'],
                 duration=DURATION,
                 n_frames=N_FRAMES,
                 stopping_condition=detector,
                 save_dir=save_dir,
                 code_dict={'only': solver},
+                solver_table_dict={
+                    'solar': QTable(),
+                    'iapetian': QTable()
+                },
                 explicit_sync=EXPLICIT_SYNC,
                 nonstop=NONSTOP
             )
@@ -294,8 +317,7 @@ if __name__ == '__main__':
             particle_set_list = evolve_gravity(
                 solver,
                 system,
-                [channels['gravity_to_particles']],
-                [],
+                gravity_to_particles_channels=[channels['gravity_to_particles']],
                 duration=DURATION,
                 n_frames=N_FRAMES,
                 detect_collision=False,

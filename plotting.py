@@ -2,15 +2,19 @@
 Simulating Iapetus with AMUSE.
 
 Authors: Qiushi Chris Tian
-Updated: 2026-12-07
+Updated: 2026-12-09
 """
 
+import argparse
 from pathlib import Path
 
+import astropy.units as u
+from astropy.table import QTable
 from celluloid import Camera
 from matplotlib import patches
 from matplotlib.animation import ArtistAnimation
 from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -33,6 +37,7 @@ __all__ = [  # TODO this doesn't solve ipython showing imported stuff when auto-
     'get_artists_2d',
     'get_artists_3d',
     'get_tripane_fig_ax',
+    'plot_system_energy',
     'plot_saturnian_system',
     'plot_sun_and_planets',
     'solar_saturnian_celluloid',
@@ -140,6 +145,71 @@ def get_tripane_fig_ax(figsize=(9, 3), layout='constrained'):
         layout=layout
     )
     return fig, ax_dict
+
+
+def plot_system_energy(
+    *args,
+    time_unit: u.Quantity = u.year,
+    energy_unit: u.Quantity = u.J,
+    normalize: bool = True,
+    xlim: tuple[float, float] | None = None,
+) -> tuple[Figure, Axes]:
+    table_dict = {}
+    for p in args:
+        p = Path(p)
+        t = QTable.read(p)
+        name = p.stem.replace('_', '').replace('solver', '').replace('table', '')
+        table_dict[name] = t
+    
+    n_plots = 3 * len(table_dict)
+    fig, axs = plt.subplots(
+        n_plots + 1, 1,
+        figsize=(4, 1.5 * (n_plots + 1)),
+        sharex=True,
+        layout='constrained'
+    )
+
+    total_across = None
+    for i_table, (name, t) in enumerate(table_dict.items()):
+        model_time = t['model_time'].to(time_unit)
+
+        for c in t.colnames:
+            if c != 'model_time': t[c] = t[c].to(energy_unit)
+
+        t['total_energy'] = t['kinetic_energy'] + t['potential_energy']
+
+        if total_across is None: total_across = t['total_energy']
+        else: total_across += t['total_energy']
+        
+        kept_colnames = {'kinetic_energy', 'potential_energy', 'total_energy'}
+        if normalize:
+            for c in kept_colnames.copy():
+                if np.isclose(t[c][0], 0): kept_colnames.remove(c)
+                else: t[c] = (t[c] - t[c][0]) / t[c][0]
+
+        for i_col, colname in enumerate(kept_colnames):
+            axs[i_table * 3 + i_col].plot(
+                model_time, t[colname],
+                linewidth=0.1,
+            )
+            axs[i_table * 3 + i_col].set_title(
+                label=f'{name} {colname.replace('_energy', '')}'
+            )
+
+    if normalize:
+        total_across = (total_across - total_across[0]) / total_across[0]
+
+    axs[-1].plot(
+        model_time, total_across,
+        linewidth=0.1
+    )
+    axs[-1].set_title('total across')
+    axs[-1].set_xlim(xlim)
+    axs[-1].set_xlabel(f'Model time [{time_unit}]')
+    fig.supylabel(
+        '$(E - E_0)$ / $E_0$' if normalize else f'Energies [{energy_unit}]'
+    )
+    return fig, axs
 
 
 def plot_saturnian_system(
@@ -459,3 +529,23 @@ def plot_disk(particles, time=None):
                  else "Debris disk")
     ax.legend()
     plt.show()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='You can make some plots')
+    parser.add_argument('-e', '--energy', action='store_true', help='Plot the energy of the system')
+    # parser.add_argument('-s', '--save', action='store_true', help='')
+    parser.add_argument('args', nargs='+', help='Positional argument')
+    args = parser.parse_args()
+
+    if args.energy:
+        paths = [Path(path) for path in args.args]
+        energy_fig, energy_ax = plot_system_energy(
+            *paths,
+            normalize=True,
+            # xlim=[0, 1]
+        )
+        save_dir = paths[-1].parent
+        energy_fig.savefig(save_dir / 'energy.pdf')
+        plt.show()
+        plt.close(energy_fig)

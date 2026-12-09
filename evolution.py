@@ -187,16 +187,18 @@ def evolve_gravity(
 def evolve_with_stopping_condition(
     gravity,
     particles: Particles,
+    *,
     gravity_to_particles_channels: CHANNEL_OR_TUPLE_TYPE,
     particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE,
     duration: ScalarQuantity,
     n_frames: int = 100,
     stopping_condition: StoppingCondition = None,
     save_dir: Path | str = '',
-    code_dict: dict = None,
+    code_dict: dict[str, object] | None = None,
+    solver_table_dict: dict[str, QTable] | None = None,
     explicit_sync: bool = False,
     nonstop: bool = False
-) -> tuple[list[Particles], QTable]:
+) -> tuple[list[Particles], dict[str, QTable]]:
     """
     Evolve gravity for a certain duration, with `n_frames` diagnostic
     timesteps in between. Particle set at each diagnostic timesteps can
@@ -221,9 +223,13 @@ def evolve_with_stopping_condition(
         Number of frames
     save_dir : Path or str, optional
         Directory to save particle sets
-    code_dict : dict, optional
+    code_dict : dict[str, object], optional
         Dictionary of codes to save parameters from. Keys of the dictionary
         will be the keys in the saved filenames.
+    solver_table_dict : dict[str, QTable], optional
+        Dictionary of solver tables to update. Keys must match the keys of
+        `code_dict` and will become prefixes in table names. Note that each
+        entry is a `QTable` that is modified in place.
     explicitiy_sync : bool, default=False
         Whether to explicitly sync the codes
     nonstop : bool, default=False
@@ -289,10 +295,11 @@ def evolve_with_stopping_condition(
             for c in particles_to_gravity_channels: c.copy()
 
             # Saving to file and to list
-            this_particle_set = particles.savepoint(gravity.model_time)
+            model_time = gravity.model_time
+            this_particle_set = particles.savepoint(model_time)
             particle_set_list.append(this_particle_set)
             if save_dir:
-                this_filename_time = gravity.model_time.value_in(filename_unit)
+                this_filename_time = model_time.value_in(filename_unit)
                 this_filename_time = f'{this_filename_time:.0f}'.rjust(
                     max_len, '0'
                 )
@@ -302,6 +309,8 @@ def evolve_with_stopping_condition(
                     this_particle_set,
                     (particle_set_dir / filename).with_suffix('.amuse')
                 )
+
+            # Saving raw information from individual solvers
             if code_dict:
                 for key, code in code_dict.items():
                     stem_name = f'{key}_parameters'
@@ -314,127 +323,18 @@ def evolve_with_stopping_condition(
                     ) as f:
                         f.write(str(code.parameters))  # TODO also dump model time here
 
-    except KeyboardInterrupt:
-        print()
-        safe_warn(
-            "\033[93mIMPORTANT: WORKERS MIGHT STILL BE RUNNING! CALL `<your-solver>.stop()`.\033[00m "
-            "'evolve_gravity_with_stopping_condition' is keyboard interrupted, "
-            "returning incomplete particle set list and collision table. "
-            "You might need to keyboard interrupt again because the script "
-            "after the 'evolve_gravity_with_stopping_condition' call might still be running.",
-            skip_file_prefixes=('evolution',)
-        )
-        return particle_set_list, collision_table
-
-    if not nonstop:
-        gravity.stop()
-    return particle_set_list, collision_table
-
-
-def evolve_with_stopping_condition_debug(
-    gravity,
-    particles: Particles,
-    gravity_to_particles_channels: CHANNEL_OR_TUPLE_TYPE,
-    particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE,
-    duration: ScalarQuantity,
-    n_frames: int = 100,
-    stopping_condition: StoppingCondition = None,
-    save_dir: Path | str = '',
-    nonstop: bool = False
-) -> tuple[list[Particles], QTable]:
-    """
-    Evolve gravity for a certain duration, with `n_frames` diagnostic
-    timesteps in between. Particle set at each diagnostic timesteps can
-    optionally be saved.
-
-    Upon KeyboardInterrupt, the function will warn and return the incomplete
-    particle set list.
-    
-    Parameters
-    ----------
-    gravity : 
-        The code
-    particles : 
-        The framework particle set.
-    gravity_to_particles_channels : CHANNEL_OR_TUPLE_TYPE
-        channels to update particle set with information from gravity
-    particles_to_gravity_channels : CHANNEL_OR_TUPLE_TYPE
-        channels to update gravity with information from the particle set
-    duration : ScalarQuantity
-        duration of evolution
-    n_frames : int, default=100
-        Number of frames
-    save_dir : Path or str, optional
-        Directory to save particle sets
-    nonstop : bool, default=False
-        CAUTION! If True, workers are not stopped after finishing
-    
-    Returns
-    -------
-    particle_set_list : list[Particles]
-        list of particle sets at each frame
-    collision_table : QTable
-        table of collided particles
-    """
-    if not isinstance(gravity_to_particles_channels, (tuple, list)):
-        gravity_to_particles_channels = (gravity_to_particles_channels,)
-    
-    if particles_to_gravity_channels is not None:
-        if not isinstance(particles_to_gravity_channels, (tuple, list)):
-            particles_to_gravity_channels = (particles_to_gravity_channels,)
-    
-    if save_dir:
-        save_dir = Path(save_dir)
-        particle_set_dir = save_dir / 'particle_sets'
-        particle_set_dir.mkdir(parents=True, exist_ok=True)
-    
-    # Prepare diagnostic timestep array
-    timesteps = np.linspace(0, duration.value_in(units.day), n_frames)
-    timesteps |= units.day
-
-    # Prepare file names
-    delta_t = timesteps[1] - timesteps[0]
-    filename_unit = units.day
-    filename_unit_str = 'd'
-    if delta_t < 2 | units.day:
-        filename_unit = units.hour
-        filename_unit_str = 'h'
-    max_len = len(str(int(timesteps[-1].value_in(filename_unit) + 1)))
-
-    particle_set_list = []
-    collision_table = QTable()
-    
-    try:
-        for simulation_time in pbar(timesteps):
-            gravity.evolve_model(simulation_time)
-            for c in gravity_to_particles_channels: c.copy()
-
-            # collision_table = detect_infall(
-            #     gravity,
-            #     simulation_time,
-            #     particles,
-            #     stopping_condition,
-            #     # channels_to_code=particles_to_gravity_channels,
-            #     channels_to_framework=gravity_to_particles_channels,
-            #     table=collision_table,
-            #     save_dir=save_dir,
-            #     metadata_conflicts='error'
-            # )
-
-            for c in particles_to_gravity_channels: c.copy()
-
-            # Saving to file and to list
-            this_particle_set = particles.savepoint(gravity.model_time)
-            particle_set_list.append(this_particle_set)
-            if save_dir:
-                this_filename_time = gravity.model_time.value_in(filename_unit)
-                filename = 'particles_'
-                filename += f'{this_filename_time:.0f}'.rjust(max_len, '0')
-                filename += f'{filename_unit_str}'
-                write_set_to_file(
-                    this_particle_set,
-                    (particle_set_dir / filename).with_suffix('.amuse')
-                )
+                    if solver_table_dict is not None and model_time.number > 0:
+                        i_table = QTable()
+                        i_table['model_time'] = [model_time.as_astropy_quantity()]
+                        i_table['kinetic_energy'] = [code.kinetic_energy.as_astropy_quantity()]
+                        i_table['potential_energy'] = [code.potential_energy.as_astropy_quantity()]
+                        whole_table = solver_table_dict.get(key, QTable(dtype=i_table.dtype))
+                        whole_table = vstack([whole_table, i_table], 'outer')
+                        whole_table.write(
+                            save_dir / f'{key}_solver_table.ecsv',
+                            overwrite=True
+                        )
+                        solver_table_dict[key] = whole_table
 
     except KeyboardInterrupt:
         print()
@@ -450,7 +350,6 @@ def evolve_with_stopping_condition_debug(
 
     if not nonstop:
         gravity.stop()
-    print(f'final model time: {gravity.model_time}')
     return particle_set_list, collision_table
 
 
