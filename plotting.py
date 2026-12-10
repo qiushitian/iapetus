@@ -2,15 +2,34 @@
 Simulating Iapetus with AMUSE.
 
 Authors: Qiushi Chris Tian
-Updated: 2026-12-07
+Updated: 2026-12-10
+
+Copyright 2026 Ankita Dasgupta, Audrey Whitmer, and Qiushi Tian
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 """
 
+import argparse
+import os
 from pathlib import Path
 
+import astropy.units as u
+from astropy.table import QTable
 from celluloid import Camera
 from matplotlib import patches
 from matplotlib.animation import ArtistAnimation
 from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -22,9 +41,16 @@ from amuse.datamodel import (
 )
 from amuse.plot import scatter, UnitlessArgs
 from amuse.units import units
+from amuse.units.quantities import as_vector_quantity
 
 from deps import get_subplot_mosaic, get_tqdm, pbar
-from utils import get_index_from_name, get_orbiting_bodies
+from utils import (
+    ORBITAL_ELEMENT_SYMBOLS,
+    get_index_from_name,
+    get_orbiting_bodies,
+    get_orbits_vectorized,
+    get_particles_from_dir
+)
 
 
 __all__ = [  # TODO this doesn't solve ipython showing imported stuff when auto-complete
@@ -33,6 +59,8 @@ __all__ = [  # TODO this doesn't solve ipython showing imported stuff when auto-
     'get_artists_2d',
     'get_artists_3d',
     'get_tripane_fig_ax',
+    'plot_major_orbits',
+    'plot_system_energy',
     'plot_saturnian_system',
     'plot_sun_and_planets',
     'solar_saturnian_celluloid',
@@ -140,6 +168,118 @@ def get_tripane_fig_ax(figsize=(9, 3), layout='constrained'):
         layout=layout
     )
     return fig, ax_dict
+
+
+def plot_major_orbits(
+    particle_sets: list[Particles] | str | Path | os.PathLike,
+    n: int = None,
+) -> tuple[Figure, Axes]:
+    if isinstance(particle_sets, (str, Path, os.PathLike)):
+        particle_sets = get_particles_from_dir(particle_sets, n=n)
+    
+    n = len(particle_sets)
+    line_width = 1 if n < 1000 else 1000 / n
+    
+    times = [p.get_timestamp() for p in particle_sets]
+    times[0] = times[0].in_(units.s)
+    times = as_vector_quantity(times).as_astropy_quantity().to(u.year)
+
+    hosts = []
+    if 'sun' in particle_sets[0].name: hosts.append('sun')
+    if 'saturn' in particle_sets[0].name: hosts.append('saturn')
+
+    orb_dict_dict = {}
+    name_dict_dict = {}
+    for host in hosts:
+        orb_dict_dict[host], name_dict_dict[host] = get_orbits_vectorized(
+            particle_sets, host, n=n
+        )
+    
+    fig, axs = plt.subplots(
+        8, len(hosts),
+        sharex=True,
+        layout='constrained',
+        figsize=(4 * len(hosts), 10)
+    )
+
+    for i_col, (orb_dict, name_dict) in enumerate(
+        zip(orb_dict_dict.values(), name_dict_dict.values())
+    ):
+        for i_row, (value_name, values) in enumerate(orb_dict.items()):
+            axs[i_row, i_col].plot(times, values, linewidth=0.5)
+            value_unit = getattr(values, 'unit', None)
+            unit_str = f' [{value_unit}]' if value_unit is not None else ''
+            if i_col == 0:
+                axs[i_row, i_col].set_ylabel(
+                    f'{ORBITAL_ELEMENT_SYMBOLS[value_name]}{unit_str}',
+                    fontsize=10
+                )
+        axs[0, i_col].set_title(name_dict['name'])
+        axs[-1, i_col].set_xlabel(f'Particle set timestamp [{times.unit}]')
+    
+    return fig, axs
+
+
+def plot_system_energy(
+    *args,
+    time_unit: u.Quantity = u.year,
+    energy_unit: u.Quantity = u.J,
+    normalize: bool = True,
+    xlim: tuple[float, float] | None = None,
+) -> tuple[Figure, Axes]:
+    table_dict = {}
+    for p in args:
+        p = Path(p)
+        t = QTable.read(p)
+        name = p.stem.replace('_', '').replace('solver', '').replace('table', '')
+        table_dict[name] = t
+    
+    n_plots = 3 * len(table_dict)
+    fig, axs = plt.subplots(
+        n_plots + 1, 1,
+        figsize=(4, 1.5 * (n_plots + 1)),
+        sharex=True,
+        layout='constrained'
+    )
+
+    total_across = None
+    for i_table, (name, t) in enumerate(table_dict.items()):
+        model_time = t['model_time'].to(time_unit)
+
+        for c in t.colnames:
+            if c != 'model_time': t[c] = t[c].to(energy_unit)
+
+        t['total_energy'] = t['kinetic_energy'] + t['potential_energy']
+
+        if total_across is None: total_across = t['total_energy']
+        else: total_across += t['total_energy']
+        
+        kept_colnames = ['kinetic_energy', 'potential_energy', 'total_energy']
+        if normalize:
+            for c in kept_colnames.copy():
+                if np.isclose(t[c][0], 0): kept_colnames.remove(c)
+                else: t[c] = (t[c] - t[c][0]) / t[c][0]
+
+        for i_col, colname in enumerate(kept_colnames):
+            axs[i_table * 3 + i_col].plot(
+                model_time, t[colname],
+                linewidth=0.1
+            )
+            axs[i_table * 3 + i_col].set_title(
+                f'{name} {colname.replace('_energy', '')}', y=0.8
+            )
+
+    if normalize:
+        total_across = (total_across - total_across[0]) / total_across[0]
+
+    axs[-1].plot(model_time, total_across, linewidth=0.1)
+    axs[-1].set_title('total across')
+    axs[-1].set_xlim(xlim)
+    axs[-1].set_xlabel(f'Model time [{time_unit}]')
+    fig.supylabel(
+        '$(E - E_0)$ / $E_0$' if normalize else f'Energies [{energy_unit}]'
+    )
+    return fig, axs
 
 
 def plot_saturnian_system(
@@ -459,3 +599,59 @@ def plot_disk(particles, time=None):
                  else "Debris disk")
     ax.legend()
     plt.show()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='You can make some plots')
+    parser.add_argument(
+        '-e', '--energy', action='store_true',
+        help='Plot the energy of the system'
+    )
+    parser.add_argument(
+        '-m', '--major-orbits', action='store_true',
+        help='Plot the orbital elements of the major bodies in the system'
+    )
+    parser.add_argument(
+        '-t', '--tripane', action='store_true',
+        help='Plot the tripane views of the system'
+    )
+    parser.add_argument(
+        '-n', '--n-frame', default=None, type=int,
+        help='Number of frames'
+    )
+    parser.add_argument('args', nargs='+', help='Positional argument')
+    args = parser.parse_args()
+
+    def _paths_and_save_dir(args):
+        paths = [Path(path) for path in args.args]
+        return paths, paths[-1].parent
+
+    if args.energy:
+        paths, save_dir = _paths_and_save_dir(args)
+        energy_fig, energy_ax = plot_system_energy(
+            *paths, normalize=True,
+            # xlim=[0, 1]
+        )
+        energy_fig.savefig(save_dir / 'energy.pdf')
+        plt.show()
+        plt.close(energy_fig)
+    
+    if args.major_orbits:
+        paths, save_dir = _paths_and_save_dir(args)
+        major_bodies_fig, major_bodies_ax = plot_major_orbits(
+            *paths, n=args.n_frame
+        )
+        major_bodies_fig.savefig(save_dir / 'major-orbits.pdf')
+        plt.show()
+        plt.close(major_bodies_fig)
+    
+    if args.tripane:
+        paths, save_dir = _paths_and_save_dir(args)
+        particle_set_list = get_particles_from_dir(paths[0], n=args.n_frame)
+        tripane_celluloid(
+            particle_set_list,
+            save_path=save_dir / 'tripane.mp4',
+            skip=max(1, len(particle_set_list) // 200),
+            fps=18
+        )
+        print(f'Tripane animation saved to: {save_dir / "tripane.mp4"}')

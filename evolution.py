@@ -2,7 +2,21 @@
 Running and evolving simulations.
 
 Authors: Qiushi Chris Tian
-Updated: 2026-12-07
+Updated: 2026-12-10
+
+Copyright 2026 Ankita Dasgupta, Audrey Whitmer, and Qiushi Tian
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 """
 
 from pathlib import Path
@@ -13,18 +27,14 @@ import numpy as np
 
 from amuse.community.interface.stopping_conditions import StoppingCondition
 from amuse.couple.bridge import Bridge
-from amuse.datamodel import Particles, ParticleInformationChannel
+from amuse.datamodel import Particles
 from amuse.io import write_set_to_file
 from amuse.units import units
 from amuse.units.quantities import ScalarQuantity, VectorQuantity
 
 from deps import pbar, safe_warn
-from stopping import detect_infall
-from utils import handle_exist_mkdir
-
-
-CHANNEL_OR_TUPLE_TYPE = \
-    ParticleInformationChannel | tuple[ParticleInformationChannel]
+from stopping_condition import detect_infall
+from utils import CHANNEL_OR_TUPLE_TYPE, handle_exist_mkdir
 
 
 def evolve_to(time_days, particles):
@@ -43,18 +53,20 @@ def evolve_gravity(
     gravity,
     particles: Particles,  # TODO get rid of? Figure out how to return
                            # particles from gravity
+    duration: ScalarQuantity = 100 | units.hour,
+    dt: ScalarQuantity | None = None,
+    *,
+    n_frames: int | None = None,
     gravity_to_particles_channels: CHANNEL_OR_TUPLE_TYPE,
     particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE | None = None,
-    duration: ScalarQuantity = 100 | units.hour,
-    n_frames: int = 100,
     detect_collision: bool = False,
     save_dir: Path | str = None,
     nonstop: bool = False
 ):
     """
-    Evolve gravity for a certain duration, with `n_frames` diagnostic
-    timesteps in between. Particle set at each diagnostic timesteps can
-    optionally be saved.
+    Evolve gravity for a certain duration, at `dt` diagnostic time interval or
+    with `n_frames` diagnostic timesteps in between. Particle set at each
+    diagnostic timesteps can optionally be saved.
 
     Upon KeyboardInterrupt, the function will warn and return the incomplete
     particle set list.
@@ -67,6 +79,7 @@ def evolve_gravity(
             information from the particle set
         particles: particles object
         duration: duration of evolution
+        dt: timestep for evolution
         n_frames: number of frames
         detect_collision: whether to detect collision
         save_dir: directory to save particle sets
@@ -88,7 +101,14 @@ def evolve_gravity(
         collision_detection.enable()
     
     # Prepare diagnostic timestep array
-    timesteps = np.linspace(0, duration.value_in(units.day), n_frames)
+    if dt:
+        timesteps = np.arange(
+            0, duration.value_in(units.day), dt.value_in(units.day)
+        )
+    elif n_frames:
+        timesteps = np.linspace(0, duration.value_in(units.day), n_frames)
+    else:
+        raise ValueError('Either `dt` or `n_frames` must be specified')
     timesteps |= units.day
 
     # Prepare file names
@@ -177,20 +197,23 @@ def evolve_gravity(
 def evolve_with_stopping_condition(
     gravity,
     particles: Particles,
+    duration: ScalarQuantity,
+    dt: ScalarQuantity | None = None,
+    *,
+    n_frames: int | None = None,
     gravity_to_particles_channels: CHANNEL_OR_TUPLE_TYPE,
     particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE,
-    duration: ScalarQuantity,
-    n_frames: int = 100,
     stopping_condition: StoppingCondition = None,
-    save_dir: Path | str = None,
-    collision_table_path: Path | str = '',
-    nonstop: bool = False,
-    verbosity: int = 0
-) -> tuple[list[Particles], QTable]:
+    save_dir: Path | str = '',
+    code_dict: dict[str, object] | None = None,
+    solver_table_dict: dict[str, QTable] | None = None,
+    explicit_sync: bool = False,
+    nonstop: bool = False
+) -> tuple[list[Particles], dict[str, QTable]]:
     """
-    Evolve gravity for a certain duration, with `n_frames` diagnostic
-    timesteps in between. Particle set at each diagnostic timesteps can
-    optionally be saved.
+    Evolve gravity with a stopping condition for a certain duration, at `dt`
+    diagnostic time interval or with `n_frames` diagnostic timesteps in
+    between. Particle set at each diagnostic timestep can optionally be saved.
 
     Upon KeyboardInterrupt, the function will warn and return the incomplete
     particle set list.
@@ -207,10 +230,24 @@ def evolve_with_stopping_condition(
         channels to update gravity with information from the particle set
     duration : ScalarQuantity
         duration of evolution
-    n_frames : int, default=100
-        Number of frames
+    dt : ScalarQuantity | None = None
+        timestep for evolution. If None, `n_frames` must be specified
+    n_frames : int | None = None
+        Number of frames. If None, `dt` must be specified. Has no effect if
+        `dt` is specified
+    stopping_condition : StoppingCondition
+        Stopping condition to use
     save_dir : Path or str, optional
         Directory to save particle sets
+    code_dict : dict[str, object], optional
+        Dictionary of codes to save parameters from. Keys of the dictionary
+        will be the keys in the saved filenames.
+    solver_table_dict : dict[str, QTable], optional
+        Dictionary of solver tables to update. Keys must match the keys of
+        `code_dict` and will become prefixes in table names. Note that each
+        entry is a `QTable` that is modified in place.
+    explicitiy_sync : bool, default=False
+        Whether to explicitly sync the codes
     nonstop : bool, default=False
         CAUTION! If True, workers are not stopped after finishing
     
@@ -228,8 +265,20 @@ def evolve_with_stopping_condition(
         if not isinstance(particles_to_gravity_channels, (tuple, list)):
             particles_to_gravity_channels = (particles_to_gravity_channels,)
     
+    if save_dir:
+        save_dir = Path(save_dir)
+        particle_set_dir = save_dir / 'particle_sets'
+        particle_set_dir.mkdir(parents=True, exist_ok=True)
+    
     # Prepare diagnostic timestep array
-    timesteps = np.linspace(0, duration.value_in(units.day), n_frames)
+    if dt:
+        timesteps = np.arange(
+            0, duration.value_in(units.day), dt.value_in(units.day)
+        )
+    elif n_frames:
+        timesteps = np.linspace(0, duration.value_in(units.day), n_frames)
+    else:
+        raise ValueError('Either `dt` or `n_frames` must be specified')
     timesteps |= units.day
 
     # Prepare file names
@@ -246,6 +295,9 @@ def evolve_with_stopping_condition(
     
     try:
         for simulation_time in pbar(timesteps):
+            # if explicit_sync:
+            #     gravity.synchronize_model()
+
             gravity.evolve_model(simulation_time)
             for c in gravity_to_particles_channels: c.copy()
 
@@ -254,25 +306,58 @@ def evolve_with_stopping_condition(
                 simulation_time,
                 particles,
                 stopping_condition,
-                channels_to_code=particles_to_gravity_channels,
+                # channels_to_code=particles_to_gravity_channels,
                 channels_to_framework=gravity_to_particles_channels,
                 table=collision_table,
-                table_save_path=collision_table_path,
-                metadata_conflicts='error',
-                verbosity=verbosity
+                save_dir=save_dir,
+                metadata_conflicts='error'
             )
+            if explicit_sync:
+                gravity.synchronize_model()
 
             for c in particles_to_gravity_channels: c.copy()
 
             # Saving to file and to list
-            this_particle_set = particles.savepoint(gravity.model_time)  # was simulation_time
+            model_time = gravity.model_time
+            this_particle_set = particles.savepoint(model_time)
             particle_set_list.append(this_particle_set)
-            if save_dir is not None:
-                this_filename_time = gravity.model_time.value_in(filename_unit)
-                filename = 'particles_'
-                filename += f'{this_filename_time:.0f}'.rjust(max_len, '0')  # was simulation_time
-                filename += f'{filename_unit_str}'
-                write_set_to_file(this_particle_set, save_dir / filename)
+            if save_dir:
+                this_filename_time = model_time.value_in(filename_unit)
+                this_filename_time = f'{this_filename_time:.0f}'.rjust(
+                    max_len, '0'
+                )
+                this_filename_time += filename_unit_str
+                filename = 'particles_' + this_filename_time
+                write_set_to_file(
+                    this_particle_set,
+                    (particle_set_dir / filename).with_suffix('.amuse')
+                )
+
+            # Saving raw information from individual solvers
+            if code_dict:
+                for key, code in code_dict.items():
+                    stem_name = f'{key}_parameters'
+                    code_params_dir = save_dir / stem_name
+                    code_params_dir.mkdir(exist_ok=True)
+                    with open(
+                        code_params_dir / \
+                            f'{stem_name}_{this_filename_time}.txt',
+                        'w'
+                    ) as f:
+                        f.write(str(code.parameters))  # TODO also dump model time here
+
+                    if solver_table_dict is not None and model_time.number > 0:
+                        i_table = QTable()
+                        i_table['model_time'] = [model_time.as_astropy_quantity()]
+                        i_table['kinetic_energy'] = [code.kinetic_energy.as_astropy_quantity()]
+                        i_table['potential_energy'] = [code.potential_energy.as_astropy_quantity()]
+                        whole_table = solver_table_dict.get(key, QTable(dtype=i_table.dtype))
+                        whole_table = vstack([whole_table, i_table], 'outer')
+                        whole_table.write(
+                            save_dir / f'{key}_solver_table.ecsv',
+                            overwrite=True
+                        )
+                        solver_table_dict[key] = whole_table
 
     except KeyboardInterrupt:
         print()

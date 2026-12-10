@@ -2,7 +2,21 @@
 Helper functions.
 
 Authors: Qiushi Chris Tian
-Updated: 2026-12-07
+Updated: 2026-12-10
+
+Copyright 2026 Ankita Dasgupta, Audrey Whitmer, and Qiushi Tian
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 """
 
 import contextlib
@@ -18,24 +32,30 @@ import time
 from typing import Callable
 
 from astropy.table import QTable
+import astropy.units as u
 import numpy as np
 
 from amuse.datamodel import (
     AbstractParticleSet,
     Particle,
     Particles,
-    ParticlesSubset
+    ParticlesSubset,
+    ParticleInformationChannel
 )
-from amuse.ext.orbital_elements import get_orbital_elements_from_binary
+from amuse.ext.orbital_elements import (
+    get_orbital_elements_from_arrays,
+    get_orbital_elements_from_binary
+)
 from amuse.io import read_set_from_file
-from amuse.units.quantities import ScalarQuantity, VectorQuantity
-from amuse.units import units
+from amuse.units import constants, units
+from amuse.units.quantities import ScalarQuantity, VectorQuantity, to_quantity
 
 from deps import pbar
 
 
 __all__ = [
     'AMUSE_ZERO_JD',
+    'CHANNEL_OR_TUPLE_TYPE',
     'casefold_and_replace_bytes',
     'get_abs_jd',
     'get_delta_jd',
@@ -55,6 +75,18 @@ __all__ = [
 
 # See `amuse.ext.solarsystem.get_sun_and_planets`
 AMUSE_ZERO_JD: ScalarQuantity = 2457099.500000000 | units.day
+CHANNEL_OR_TUPLE_TYPE = \
+    ParticleInformationChannel | tuple[ParticleInformationChannel]
+ORBITAL_ELEMENT_SYMBOLS: dict[str, str] = {
+        'mass_primary': '$M$',
+        'mass_secondary': '$m$',
+        'semi_major_axis': '$a$',
+        'eccentricity': '$e$',
+        'true_anomaly': '$\\theta$',
+        'inclination': '$i$',
+        'longitude_of_the_ascending_node': '$\\Omega$',
+        'argument_of_periapsis': '$\\omega$',
+}
 
 
 def casefold_and_replace_bytes(
@@ -84,6 +116,7 @@ def get_abs_jd(delta_jd: ScalarQuantity):
 
 def get_delta_jd(abs_jd: ScalarQuantity):
     return abs_jd - AMUSE_ZERO_JD
+
 
 
 def get_hill_radius(
@@ -176,8 +209,8 @@ def get_orbit(
     )
 
 
-def get_orbits(
-    particle_sets: list[Particles] | str | Path | os.PathLike,
+def get_orbits_across_sets(
+    particle_sets: Particles | list[Particles] | str | Path | os.PathLike,
     name: str,
     return_dict: bool = True,
     n: int | None = None
@@ -211,8 +244,14 @@ def get_orbits(
     """
     if isinstance(particle_sets, (str, Path, os.PathLike)):
         particle_sets = get_particles_from_dir(particle_sets, n=n)
-    array = np.array([get_orbit(ps, name, False) for ps in particle_sets])
+    if isinstance(particle_sets, Particles):
+        particle_sets = [particle_sets]
+    array = np.array(
+        [get_orbit(ps, name, return_dict=False) for ps in particle_sets]
+    )
+    # TODO use `~amuse.units.quantities.as_vector_quantity` here instead?
     vqs = tuple(VectorQuantity.new_from_array(array[:, i],) for i in range(8))
+    # TODO still returns vector even if input is a single particle set
     if return_dict:
         return {
             'mass_primary': vqs[0],
@@ -226,6 +265,115 @@ def get_orbits(
         }
     else:
         return vqs
+
+
+def get_orbits_vectorized(
+    particle_sets: list[Particles] | str | Path | os.PathLike,
+    hostname: str,
+    n: int | None = None,
+    to_astropy: bool = True
+):
+    """
+    Return a dictionary of orbital parameters as eight vector quantities from
+    a list of particle sets or a directory containing particle set files.
+    
+    Note that by default, this function returns a dictionary, as opposed to
+    a tuple, which is the default for
+    `amuse.ext.orbital_elements.get_orbital_elements_from_arrays`.
+
+    Courtesy of Elko Gerville-Reache.
+
+    Parameters
+    ----------
+    particle_sets : list[Particles] or str or Path or os.PathLike
+        List of particle sets or path to directory containing particle set
+        files.
+    hostname : str
+        Name of the central body. Will be casefolded.
+    n : int or None
+        Number of particle files to read. If None, read all files. Passed into
+        `~iapetus.utils.get_particles_from_dir`.
+    
+    Returns
+    -------
+    dict
+        Dictionary of orbital parameters.
+    """
+    single = False
+    if isinstance(particle_sets, Particles):
+        particle_sets = [particle_sets]
+        single = True
+    if isinstance(particle_sets, (str, Path, os.PathLike)):
+        particle_sets = get_particles_from_dir(particle_sets, n=n)
+
+    pos_unit = vel_unit = mass_unit = None
+    dr, dv, m1, m2 = [], [], [], []
+    ref_keys = None
+    ref_names = None
+
+    for s in particle_sets:
+        primary = get_particle_by_name(s, hostname)
+        sats = get_orbiting_bodies(s, hostname)
+        snap_keys = np.asarray(sats.key)
+
+        if ref_keys is None:
+            ref_keys = snap_keys
+            ref_names = np.asarray(sats.name)
+
+        elif not np.array_equal(snap_keys, ref_keys):
+            if set(snap_keys) != set(ref_keys):
+                raise ValueError('Satellite sets differ from first frame.')
+            idx = np.argsort(snap_keys)
+            order = idx[np.searchsorted(snap_keys[idx], ref_keys)]
+            sats: ParticlesSubset = sats[order]
+
+        if pos_unit is None:
+            pos_unit = sats.position.unit
+            vel_unit = sats.velocity.unit
+            mass_unit = sats.mass.unit
+
+        # TODO if we use as_vector_quantity here and below, we dont need stripping and adding units?
+        dr.append((sats.position - primary.position).value_in(pos_unit))
+        dv.append((sats.velocity - primary.velocity).value_in(vel_unit))
+        m1.append(np.full(len(sats), primary.mass.value_in(mass_unit)))
+        m2.append(sats.mass.value_in(mass_unit))
+
+    assert ref_keys is not None
+    ref_keys = np.asarray(ref_keys)
+    shape = (len(particle_sets), len(ref_keys))
+
+    # TODO if we use as_vector_quantity here and above, we dont need stripping and adding units?
+    m1 = np.concatenate(m1)
+    m2 = np.concatenate(m2)
+    a, e, ta, inc, lan, aop = get_orbital_elements_from_arrays(
+        np.concatenate(dr) | pos_unit,
+        np.concatenate(dv) | vel_unit,
+        (m1 + m2) | mass_unit,
+        G=constants.G,
+    )
+
+    vals = {
+        'mass_primary': m1 | mass_unit,
+        'mass_secondary': m2 | mass_unit,
+        'semi_major_axis': a,
+        'eccentricity': e,
+        'true_anomaly': ta,
+        'inclination': inc,
+        'longitude_of_the_ascending_node': lan,
+        'argument_of_periapsis': aop,
+    }
+
+    elements = {}
+    # TODO propagate this change to elko?
+    for k, v in vals.items():
+        if to_astropy and hasattr(v, 'unit'):
+            if v.unit == units.rad: v = v.number * u.rad
+            else: v = v.as_astropy_quantity()
+        v = v.reshape(shape)
+        elements[k] = v[0] if single else v
+
+    satellites = {'key': ref_keys, 'name': ref_names}
+    return elements, satellites
 
 
 def get_orbiting_bodies(

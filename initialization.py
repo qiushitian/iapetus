@@ -2,7 +2,21 @@
 Initialize the AMUSE simulation.
 
 Authors: Ankita Dasgupta, Qiushi Chris Tian, Audrey Whitmer
-Updated: 2026-12-01
+Updated: 2026-12-08
+
+Copyright 2026 Ankita Dasgupta, Audrey Whitmer, and Qiushi Tian
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 """
 
 from collections.abc import Callable
@@ -149,7 +163,9 @@ def make_system_anki(  # TODO if not add_particles_centered_on then iapetus's po
 
 def make_debris_disk(
     N: int,
-    inclination: float = 0.0,
+    rotate_x: float = 0.0,
+    rotate_y: float = 0.0,
+    rotate_z: float = 0.0,
     center_mass: ScalarQuantity = 1.81e21 | units.kg,
     total_disk_mass_ratio: float = 1e-12,
     seed: int = 42,
@@ -163,9 +179,13 @@ def make_debris_disk(
     ----
     N : int
         Number of particles in the debris disk.
-    inclination : float, optional, default=0.0
-        Inclination of the debris disk **in radians**. 
-    center_mass : ScalarQuantity, optional, default=1.81e21 | units.kg
+    rotate_x : float, default=0.0
+        Rotation angle around the x-axis **in radians**.
+    rotate_y : float, default=0.0
+        Rotation angle around the y-axis **in radians**.
+    rotate_z : float, default=0.0
+        Rotation angle around the z-axis **in radians**.
+    center_mass : ScalarQuantity, default=1.81e21 | units.kg
         Mass of the central body around which the debris disk is created.
         Default is Iapetus's mass.
     total_disk_mass_ratio : float, optional, default=1e-12
@@ -222,8 +242,8 @@ def make_debris_disk(
     debris_disk_particle_set.vy = v * np.cos(theta)
     debris_disk_particle_set.vz = 0 | units.kms
 
-    # Rotate around the x-axis (for now)
-    debris_disk_particle_set.rotate(inclination, 0.0, 0.0)
+    # Add disk inclination
+    debris_disk_particle_set.rotate(rotate_x, rotate_y, rotate_z)
 
     if not test_particles: debris_disk_particle_set.move_to_center()
     casefold_and_replace_bytes(debris_disk_particle_set)
@@ -269,11 +289,12 @@ def add_particles_centered_on(
 def make_solver_and_channel(
     code: Callable,
     particles: Particles,
+    *,
     channel_dict: dict | None = None,
     channel_name: str | None = None,
-    conv_1: ScalarQuantity | None = None,
-    conv_2: ScalarQuantity | None = None,
-    # n_workers: int = 8,
+    conv_mass: ScalarQuantity | None = None,
+    conv_length: ScalarQuantity | None = None,
+    params: dict[str, Any] = {},
     **kwargs
 ) -> tuple[object, dict[str, ParticleInformationChannel]] | object:
     """
@@ -290,13 +311,13 @@ def make_solver_and_channel(
     channel_name : str, optional, default=None
         The name used as the channel dictionary's key.
         If None, use `code.__name__`.
-    conv_1 : ScalarQuantity, optional, default=None
+    conv_mass : ScalarQuantity, optional, default=None
         The first conversion factor. If None, use `particles.mass.sum()`.
-    conv_2 : ScalarQuantity, optional, default=None
+    conv_length : ScalarQuantity, optional, default=None
         The second conversion factor.
         If None, use `np.mean(particles.position.lengths())`.
-    n_workers : int, optional, default=8
-        The number of workers to use for the solver.
+    params : dict[str, Any], default={}
+        Setting for the code.parameters.
     **kwargs
         Additional keyword arguments to pass to the solver class constructor.
 
@@ -324,20 +345,21 @@ def make_solver_and_channel(
     if channel_name is None:
         channel_name = code.__name__
 
-    if conv_1 is None:
-        conv_1 = particles.total_mass()
-    if conv_2 is None:
+    if conv_mass is None:
+        conv_mass = particles.total_mass()
+    if conv_length is None:
         # TODO verify, was np.mean(particles.position.lengths())
         # Seems to cause trouble when particles are not centered
-        conv_2 = particles.total_radius()
+        conv_length = particles.total_radius()
+        if conv_length.number == 0.0:
+            # TODO this is very questionable implementation here. But basically
+            # I think the only case total_radius could give 0.0 is that you
+            # only have 1 particle in system.
+            conv_length = particles.radius.sum()
 
-    converter = nbody_system.nbody_to_si(conv_1, conv_2)
+    converter = nbody_system.nbody_to_si(conv_mass, conv_length)
 
-    solver = code(converter, **kwargs)  # number_of_workers=n_workers, 
-
-    # Accuracy/timestep control for Ph4
-    # Timestep of 0.01 is a dimensionless integrator parameter
-    # gravity.parameters.timestep_parameter = 0.01
+    solver = code(converter, **kwargs)
 
     # copied the particles into the gravitational solver
     solver.particles.add_particles(particles)
@@ -351,30 +373,44 @@ def make_solver_and_channel(
         solver.particles.new_channel_to(particles)
     )
 
+    for key, value in params.items():
+        setattr(solver.parameters, key, value)
+
     return (solver, converter, channel_dict) if channel_created else (solver, converter)
 
 
 def make_bridge(
     code_1: CommonCode,
     code_2: CommonCode,
-    timestep: ScalarQuantity | None = None
-):
+    timestep: ScalarQuantity | None = None,
+    **bridge_kws
+) -> Bridge:
     """
     Make a bridge between two codes.
 
-    Args:
-        code_1: The first code
-        code_2: The second code
+    Parameters
+    ----------
+    code_1 : :class:`~amuse.community.common_code.CommonCode`
+        The first code.
+    code_2 : :class:`~amuse.community.common_code.CommonCode`
+        The second code.
+    timestep : :class:`~amuse.units.units.ScalarQuantity` | None, default=None
+        The timestep to use for the bridge.
+    **bridge_kws
+        Additional keyword arguments to pass to the
+        :class:`~amuse.core.bridge.Bridge` constructor.
 
-    Returns:
-        The bridge
+    Returns
+    -------
+    my_bridge : :class:`~amuse.core.bridge.Bridge`
+        The bridge between code_1 and code_2.
     """
     # ph4 doesn't respect bridge timestep unless force_sync (thanks, Erwan!)
     for code in [code_1, code_2]:
         if isinstance(code, Ph4):
             code.parameters.force_sync = 1  
 
-    my_bridge = Bridge()
+    my_bridge = Bridge(**bridge_kws)
     my_bridge.add_system(code_1, (code_2,))
     my_bridge.add_system(code_2, (code_1,))
 
