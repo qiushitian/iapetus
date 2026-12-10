@@ -2,7 +2,7 @@
 Running and evolving simulations.
 
 Authors: Qiushi Chris Tian
-Updated: 2026-12-08
+Updated: 2026-12-10
 
 Copyright 2026 Ankita Dasgupta, Audrey Whitmer, and Qiushi Tian
 
@@ -53,18 +53,20 @@ def evolve_gravity(
     gravity,
     particles: Particles,  # TODO get rid of? Figure out how to return
                            # particles from gravity
+    duration: ScalarQuantity = 100 | units.hour,
+    dt: ScalarQuantity | None = None,
+    *,
+    n_frames: int | None = None,
     gravity_to_particles_channels: CHANNEL_OR_TUPLE_TYPE,
     particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE | None = None,
-    duration: ScalarQuantity = 100 | units.hour,
-    n_frames: int = 100,
     detect_collision: bool = False,
     save_dir: Path | str = None,
     nonstop: bool = False
 ):
     """
-    Evolve gravity for a certain duration, with `n_frames` diagnostic
-    timesteps in between. Particle set at each diagnostic timesteps can
-    optionally be saved.
+    Evolve gravity for a certain duration, at `dt` diagnostic time interval or
+    with `n_frames` diagnostic timesteps in between. Particle set at each
+    diagnostic timesteps can optionally be saved.
 
     Upon KeyboardInterrupt, the function will warn and return the incomplete
     particle set list.
@@ -77,6 +79,7 @@ def evolve_gravity(
             information from the particle set
         particles: particles object
         duration: duration of evolution
+        dt: timestep for evolution
         n_frames: number of frames
         detect_collision: whether to detect collision
         save_dir: directory to save particle sets
@@ -98,7 +101,14 @@ def evolve_gravity(
         collision_detection.enable()
     
     # Prepare diagnostic timestep array
-    timesteps = np.linspace(0, duration.value_in(units.day), n_frames)
+    if dt:
+        timesteps = np.arange(
+            0, duration.value_in(units.day), dt.value_in(units.day)
+        )
+    elif n_frames:
+        timesteps = np.linspace(0, duration.value_in(units.day), n_frames)
+    else:
+        raise ValueError('Either `dt` or `n_frames` must be specified')
     timesteps |= units.day
 
     # Prepare file names
@@ -187,11 +197,12 @@ def evolve_gravity(
 def evolve_with_stopping_condition(
     gravity,
     particles: Particles,
+    duration: ScalarQuantity,
+    dt: ScalarQuantity | None = None,
     *,
+    n_frames: int | None = None,
     gravity_to_particles_channels: CHANNEL_OR_TUPLE_TYPE,
     particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE,
-    duration: ScalarQuantity,
-    n_frames: int = 100,
     stopping_condition: StoppingCondition = None,
     save_dir: Path | str = '',
     code_dict: dict[str, object] | None = None,
@@ -200,9 +211,9 @@ def evolve_with_stopping_condition(
     nonstop: bool = False
 ) -> tuple[list[Particles], dict[str, QTable]]:
     """
-    Evolve gravity for a certain duration, with `n_frames` diagnostic
-    timesteps in between. Particle set at each diagnostic timesteps can
-    optionally be saved.
+    Evolve gravity with a stopping condition for a certain duration, at `dt`
+    diagnostic time interval or with `n_frames` diagnostic timesteps in
+    between. Particle set at each diagnostic timestep can optionally be saved.
 
     Upon KeyboardInterrupt, the function will warn and return the incomplete
     particle set list.
@@ -219,8 +230,13 @@ def evolve_with_stopping_condition(
         channels to update gravity with information from the particle set
     duration : ScalarQuantity
         duration of evolution
-    n_frames : int, default=100
-        Number of frames
+    dt : ScalarQuantity | None = None
+        timestep for evolution. If None, `n_frames` must be specified
+    n_frames : int | None = None
+        Number of frames. If None, `dt` must be specified. Has no effect if
+        `dt` is specified
+    stopping_condition : StoppingCondition
+        Stopping condition to use
     save_dir : Path or str, optional
         Directory to save particle sets
     code_dict : dict[str, object], optional
@@ -255,7 +271,14 @@ def evolve_with_stopping_condition(
         particle_set_dir.mkdir(parents=True, exist_ok=True)
     
     # Prepare diagnostic timestep array
-    timesteps = np.linspace(0, duration.value_in(units.day), n_frames)
+    if dt:
+        timesteps = np.arange(
+            0, duration.value_in(units.day), dt.value_in(units.day)
+        )
+    elif n_frames:
+        timesteps = np.linspace(0, duration.value_in(units.day), n_frames)
+    else:
+        raise ValueError('Either `dt` or `n_frames` must be specified')
     timesteps |= units.day
 
     # Prepare file names

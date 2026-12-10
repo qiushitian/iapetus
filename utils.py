@@ -77,6 +77,17 @@ __all__ = [
 AMUSE_ZERO_JD: ScalarQuantity = 2457099.500000000 | units.day
 CHANNEL_OR_TUPLE_TYPE = \
     ParticleInformationChannel | tuple[ParticleInformationChannel]
+ORBITAL_ELEMENT_SYMBOLS: dict[str, str] = {
+        'mass_primary': '$M$',
+        'mass_secondary': '$m$',
+        'semi_major_axis': '$a$',
+        'eccentricity': '$e$',
+        'true_anomaly': '$\\theta$',
+        'inclination': '$i$',
+        'longitude_of_the_ascending_node': '$\\Omega$',
+        'argument_of_periapsis': '$\\omega$',
+}
+
 
 def casefold_and_replace_bytes(
     particles: Particles,
@@ -259,8 +270,8 @@ def get_orbits_across_sets(
 def get_orbits_vectorized(
     particle_sets: list[Particles] | str | Path | os.PathLike,
     hostname: str,
-    to_astropy: bool = True,
-    n: int | None = None
+    n: int | None = None,
+    to_astropy: bool = True
 ):
     """
     Return a dictionary of orbital parameters as eight vector quantities from
@@ -342,12 +353,12 @@ def get_orbits_vectorized(
     )
 
     vals = {
-        'host_mass': m1 | mass_unit,
-        'satellite_mass': m2 | mass_unit,
-        'a': a,
-        'e': e,
+        'mass_primary': m1 | mass_unit,
+        'mass_secondary': m2 | mass_unit,
+        'semi_major_axis': a,
+        'eccentricity': e,
         'true_anomaly': ta,
-        'i': inc,
+        'inclination': inc,
         'longitude_of_the_ascending_node': lan,
         'argument_of_periapsis': aop,
     }

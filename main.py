@@ -2,7 +2,7 @@
 The single file you need to run to make all outputs.
 
 Authors: Qiushi Chris Tian, Audrey Whitmer
-Updated: 2026-12-08
+Updated: 2026-12-10
 
 Copyright 2026 Ankita Dasgupta, Audrey Whitmer, and Qiushi Tian
 
@@ -33,7 +33,7 @@ import amuse
 from amuse.community.huayno import Huayno
 from amuse.community.ph4 import Ph4
 from amuse.community.symple import Symple
-# from amuse.ext.composition_methods import SPLIT_4TH_S_M4
+from amuse.ext.composition_methods import SPLIT_4TH_S_M4
 from amuse.support.exceptions import CodeException
 from amuse.units import units, constants
 
@@ -45,7 +45,12 @@ from initialization import (
     make_solver_and_channel,
     make_system_anki
 )
-from plotting import tripane_celluloid, tripane_frame
+from plotting import (
+    plot_major_orbits,
+    plot_system_energy,
+    tripane_celluloid,
+    tripane_frame
+)
 from utils import (
     get_index_from_name,
     get_orbit,
@@ -60,10 +65,10 @@ SAVE_DIR = Path('output/')
 SOLVER_DICT = {'Ph4': Ph4, 'Symple': Symple, 'Huayno': Huayno}
 
 SOLAR_SOLVER_NAME, IAPETIAN_SOLVER_NAME = 'Ph4', 'Symple'
-N_DEBRIS = 0
+N_DEBRIS = 500
 INCLINATION = 45
-DURATION = 500 | units.yr
-N_FRAMES = 10000
+DURATION = 1000 | units.yr
+SNAP_EVERY = 2.1  # make a snal every _ period
 N_WORKERS = None  # Only affects the Iapetian solver
 INFALL_DETECTION = True
 USE_BRIDGE = True
@@ -74,29 +79,32 @@ IAPETIAN_TIMESTEP_FRACTION = None  # 10  # 50  # symple
 IAPETIAN_TIMESTEP_PARAM = None  # 0  # 0.05  # ph4
 TEST_PARTICLES = True
 EXPLICIT_SYNC = False
+REDIRECTION = 'file'  # None  # 'none' 'file'
 GPU = False
 GPU_ID = None  # -1
 NONSTOP = True
 
+
 bridge_timestep_str = \
-    f'_bt{round(BRIDGE_TIMESTEP.number)}{BRIDGE_TIMESTEP.unit}' \
+    f'_bt{str(BRIDGE_TIMESTEP).replace('.', 'p').replace(' ', '')}' \
     if USE_BRIDGE else ''
 
 SAVE_NAME = f"{'tstp' if TEST_PARTICLES else 'mass'}" \
     + (f'_{round(N_DEBRIS / 1000)}k' if N_DEBRIS >= 1000 else f'_{N_DEBRIS}') \
     + f'_{round(DURATION.number)}{DURATION.unit}' \
     + f'_{round(INCLINATION)}deg' \
-    + f'_{N_FRAMES}f' \
-    + f'_nworker{N_WORKERS}' \
-    + ('_infall-handled' if INFALL_DETECTION else '') \
+    + f'_snapEvery{str(SNAP_EVERY).replace('.', 'p')}' \
     + (f'_{SOLAR_SOLVER_NAME}{IAPETIAN_SOLVER_NAME}' if USE_BRIDGE else f'_{IAPETIAN_SOLVER_NAME}') \
     + bridge_timestep_str \
     + (f'_bdgThr{BRIDGE_THREADING}' if BRIDGE_THREADING is not None else '') \
     + (f'_{BRIDGE_METHOD.__qualname__}' if BRIDGE_METHOD is not None else '') \
-    + (f'_iap-tsf{IAPETIAN_TIMESTEP_FRACTION}' if IAPETIAN_TIMESTEP_FRACTION is not None else '') \
-    + (f'_iap-tsp{str(IAPETIAN_TIMESTEP_PARAM).replace('.', 'p')}' if IAPETIAN_TIMESTEP_PARAM is not None else '') \
+    + (f'_timestep{IAPETIAN_TIMESTEP_FRACTION}' if IAPETIAN_TIMESTEP_FRACTION is not None else '') \
+    + (f'_eta{str(IAPETIAN_TIMESTEP_PARAM).replace('.', 'p')}' if IAPETIAN_TIMESTEP_PARAM is not None else '') \
     + ('_explicit-sync' if EXPLICIT_SYNC else '') \
     + ('_gpu' if GPU else '')
+
+    # + f'_nworker{N_WORKERS}' \
+    # + ('_infall-handled' if INFALL_DETECTION else '') \
 
 
 if __name__ == '__main__':
@@ -135,7 +143,7 @@ if __name__ == '__main__':
     simu_params = f'Number of debris particles: {N_DEBRIS}\n' \
         f'Debris disk inclination: {INCLINATION} degrees\n' \
         f'Simulation duration: {DURATION}\n' \
-        f'Number of frames: {N_FRAMES}\n' \
+        f'Snapshot every: {SNAP_EVERY} Iapetus orbit\n' \
         f'Debris infall handling: {INFALL_DETECTION}\n' \
         f'Solver(s): {(SOLAR_SOLVER_NAME + " and " if USE_BRIDGE else "")}{IAPETIAN_SOLVER_NAME}\n' \
         f'Bridge timestep: {BRIDGE_TIMESTEP}\n' \
@@ -151,11 +159,6 @@ if __name__ == '__main__':
         f'Number of Iapetian solver workers: {N_WORKERS}\n'
     print(simu_params)
     for line in simu_params.splitlines(): logger.info(line)
-
-    dt = (DURATION / N_FRAMES).in_(units.day)
-    dt_str = f'Adjacent frames are {dt.in_(units.day)} apart.\n'
-    print(dt_str)
-    logger.info(dt_str)
 
     print_green('\n----- Initialization -----')
 
@@ -181,30 +184,45 @@ if __name__ == '__main__':
             )
             add_particles_centered_on(system, 'iapetus', debris_disk)
 
-        iapetus_orbit_dict = get_orbit(system, 'iapetus')
-        iapetus_orbital_period = (
-            2 * np.pi * (
-                iapetus_orbit_dict['semi_major_axis'] ** 3 / (
-                    constants.G * (system[1].mass + system[2].mass)
-                )
-            ).sqrt()
-        )
+    iapetus_orbit_dict = get_orbit(system, 'iapetus')
+    iapetus_orbital_period = (
+        2 * np.pi * (
+            iapetus_orbit_dict['semi_major_axis'] ** 3 / (
+                constants.G * (system[1].mass + system[2].mass)
+            )
+        ).sqrt()
+    )
+    iap_p_str = f'Iapetus orbital period: {iapetus_orbital_period}'
+    print(iap_p_str)
+    logger.info(iap_p_str)
+
+    dt = SNAP_EVERY * iapetus_orbital_period
+    dt_str = f'Time between snapshots: {dt.in_(units.day)}'
+    print(dt_str)
+    logger.info(dt_str)
+
+    n_frames = DURATION / dt
+    dt_str = f'Number of snapshots: {n_frames}'
+    print(dt_str)
+    logger.info(dt_str)
+
+    solver_init_kwargs = {'redirection': REDIRECTION} if REDIRECTION else {}
+    if GPU:
+        solver_init_kwargs['mode'] = 'gpu'
+    if N_WORKERS:
+        solver_init_kwargs['number_of_workers'] = N_WORKERS
     
     if USE_BRIDGE:
         iapetus_index = get_index_from_name(system, 'iapetus')
 
         with spinner('Initializing solar system solver'):
+
             solar_solver, solar_converter, channels = make_solver_and_channel(
                 SOLVER_DICT[SOLAR_SOLVER_NAME],
                 system[: iapetus_index],
                 channel_name='solar',
+                **{'redirection': REDIRECTION} if REDIRECTION else {}
             )
-
-        kwargs = {}
-        if GPU:
-            kwargs['mode'] = 'gpu'
-        if N_WORKERS:
-            kwargs['number_of_workers'] = N_WORKERS
 
         solver_params = {}
         if IAPETIAN_TIMESTEP_FRACTION is not None:
@@ -219,7 +237,7 @@ if __name__ == '__main__':
                 channel_dict=channels,
                 channel_name='iapetian',
                 params=solver_params,
-                **kwargs
+                **solver_init_kwargs
             )
             if GPU_ID is not None:
                 iapetian_solver.parameters.gpu_id = GPU_ID
@@ -243,7 +261,7 @@ if __name__ == '__main__':
                 system,
                 channel_name='gravity',
                 params=solver_params,
-                **({'mode': 'gpu'} if GPU else {})
+                **solver_init_kwargs
             )
             if GPU_ID is not None:
                 solver.parameters.gpu_id = GPU_ID
@@ -257,10 +275,11 @@ if __name__ == '__main__':
 
     if USE_BRIDGE:
         if INFALL_DETECTION:
-            solver_table_dict = QTable()
             particle_set_list, collision_table = evolve_with_stopping_condition(
                 bridged_gravity,
                 system,
+                duration=DURATION,
+                dt=dt,
                 gravity_to_particles_channels=(
                     channels['solar_to_particles'],
                     channels['iapetian_to_particles']
@@ -269,15 +288,10 @@ if __name__ == '__main__':
                     channels['particles_to_iapetian'],
                     channels['particles_to_solar']
                 ),
-                duration=DURATION,
-                n_frames=N_FRAMES,
                 stopping_condition=detector,
                 save_dir=save_dir,
                 code_dict={'solar': solar_solver, 'iapetian': iapetian_solver},
-                solver_table_dict={
-                    'solar': QTable(),
-                    'iapetian': QTable()
-                },
+                solver_table_dict={'solar': QTable(), 'iapetian': QTable()},
                 explicit_sync=EXPLICIT_SYNC,
                 nonstop=NONSTOP
             )
@@ -285,31 +299,30 @@ if __name__ == '__main__':
             particle_set_list = evolve_gravity(
                 bridged_gravity,
                 system,
-                (channels['solar_to_particles'], channels['iapetian_to_particles']),
-                [],
                 duration=DURATION,
-                n_frames=N_FRAMES,
+                dt=dt,
+                gravity_to_particles_channels=(
+                    channels['solar_to_particles'],
+                    channels['iapetian_to_particles']
+                ),
+                particles_to_gravity_channels=[],
                 detect_collision=False,
                 save_dir=save_dir,
                 nonstop=NONSTOP
             )
     else:
         if INFALL_DETECTION:
-            solver_table = QTable()
             particle_set_list, collision_table = evolve_with_stopping_condition(
                 solver,
                 system,
+                duration=DURATION,
+                dt=dt,
                 gravity_to_particles_channels=channels['gravity_to_particles'],
                 particles_to_gravity_channels=channels['particles_to_gravity'],
-                duration=DURATION,
-                n_frames=N_FRAMES,
                 stopping_condition=detector,
                 save_dir=save_dir,
                 code_dict={'only': solver},
-                solver_table_dict={
-                    'solar': QTable(),
-                    'iapetian': QTable()
-                },
+                solver_table_dict={'only': QTable()},
                 explicit_sync=EXPLICIT_SYNC,
                 nonstop=NONSTOP
             )
@@ -317,9 +330,9 @@ if __name__ == '__main__':
             particle_set_list = evolve_gravity(
                 solver,
                 system,
-                gravity_to_particles_channels=[channels['gravity_to_particles']],
                 duration=DURATION,
-                n_frames=N_FRAMES,
+                dt=dt,
+                gravity_to_particles_channels=[channels['gravity_to_particles']],
                 detect_collision=False,
                 save_dir=save_dir,
                 nonstop=NONSTOP
@@ -333,7 +346,8 @@ if __name__ == '__main__':
             N_DEBRIS=N_DEBRIS,
             INCLINATION=INCLINATION,
             DURATION=DURATION.as_astropy_quantity() if DURATION is not None else DURATION,
-            N_FRAMES=N_FRAMES,
+            SNAP_EVERY=SNAP_EVERY,
+            dt=dt.as_astropy_quantity(),
             INFALL_DETECTION=INFALL_DETECTION,
             SOLAR_SOLVER_NAME=SOLAR_SOLVER_NAME,
             IAPETIAN_SOLVER_NAME=IAPETIAN_SOLVER_NAME,
@@ -365,7 +379,7 @@ if __name__ == '__main__':
     tripane_celluloid(
         particle_set_list,
         save_dir / 'tripane.mp4',
-        skip=max(1, N_FRAMES // 200),
+        skip=max(1, int(n_frames) // 200),
         fps=18
     )
     print(f'Tripane animation saved to: {save_dir / "tripane.mp4"}')
@@ -376,6 +390,16 @@ if __name__ == '__main__':
     #     print('AMUSE code threw an exception. Waiting for 5 seconds before retrying...')
     #     time.sleep(5)
     #     bridged_gravity.stop()
+
+    ### energy and major body orbits plots
+    mfig, _ = plot_major_orbits(particle_set_list)
+    mfig.savefig(save_dir / 'major_orbits.pdf')
+
+    efig, _ = plot_system_energy(
+        save_dir / 'solar_solver_table.ecsv',
+        save_dir / 'iapetian_solver_table.ecsv'
+    )
+    efig.savefig(save_dir / 'energy.pdf')
 
     logger.info('End of `main.py` reached')
     print_green('\nDone!')
