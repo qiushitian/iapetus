@@ -612,6 +612,10 @@ if __name__ == '__main__':
         help='Plot the orbital elements of the major bodies in the system'
     )
     parser.add_argument(
+        '-t', '--tripane', action='store_true',
+        help='Plot the tripane views of the system'
+    )
+    parser.add_argument(
         '-n', '--n-frame', default=None, type=int,
         help='Number of frames'
     )
@@ -640,3 +644,14 @@ if __name__ == '__main__':
         major_bodies_fig.savefig(save_dir / 'major-orbits.pdf')
         plt.show()
         plt.close(major_bodies_fig)
+    
+    if args.tripane:
+        paths, save_dir = _paths_and_save_dir(args)
+        particle_set_list = get_particles_from_dir(paths[0], n=args.n_frame)
+        tripane_celluloid(
+            particle_set_list,
+            save_path=save_dir / 'tripane.mp4',
+            skip=max(1, len(particle_set_list) // 200),
+            fps=18
+        )
+        print(f'Tripane animation saved to: {save_dir / "tripane.mp4"}')
