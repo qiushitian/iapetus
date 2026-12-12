@@ -196,7 +196,7 @@ def plot_major_orbits(
         )
     
     fig, axs = plt.subplots(
-        8, len(hosts),
+        8, 2,
         sharex=True,
         layout='constrained',
         figsize=(4 * len(hosts), 10)
@@ -515,18 +515,18 @@ def tripane_frame(
 
     i_iapetus = get_index_from_name(particle_set, 'iapetus')
 
-    sun = particle_set[get_index_from_name(particle_set, 'sun')]
+    # sun = particle_set[get_index_from_name(particle_set, 'sun')]
     saturn = particle_set[get_index_from_name(particle_set, 'saturn')]
     iapetus = particle_set[i_iapetus]
     debris_disk = particle_set[i_iapetus :]
     
     # ----- Sun-centered -----
-    ax_dict['sun'].scatter(0, 0, s=300, c='orange', marker='*', linewidth=0)
-    ax_dict['sun'].scatter(
-        (saturn.x - sun.x).value_in(units.au),
-        (saturn.y - sun.y).value_in(units.au),
-        s=150, c='brown', marker='D', linewidth=0
-    )
+    # ax_dict['sun'].scatter(0, 0, s=300, c='orange', marker='*', linewidth=0)
+    # ax_dict['sun'].scatter(
+    #     (saturn.x - sun.x).value_in(units.au),
+    #     (saturn.y - sun.y).value_in(units.au),
+    #     s=150, c='brown', marker='D', linewidth=0
+    # )
 
     # ----- Saturn-centered -----
     ax_dict['saturn'].scatter(0, 0, s=150, c='brown', marker='D', linewidth=0)

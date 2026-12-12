@@ -54,6 +54,7 @@ from plotting import (
 from utils import (
     get_index_from_name,
     get_orbit,
+    get_particle_by_name,
     handle_exist_mkdir,
     print_cyan,
     print_green,
@@ -67,11 +68,11 @@ SOLVER_DICT = {'Ph4': Ph4, 'Symple': Symple, 'Huayno': Huayno}
 SOLAR_SOLVER_NAME, IAPETIAN_SOLVER_NAME = 'Ph4', 'Symple'
 N_DEBRIS = 500
 INCLINATION = 45
-DURATION = 1000 | units.yr
+DURATION = 500 | units.yr
 SNAP_EVERY = 2.1  # make a snal every _ period
 N_WORKERS = None  # Only affects the Iapetian solver
 INFALL_DETECTION = True
-USE_BRIDGE = True
+USE_BRIDGE = False
 BRIDGE_TIMESTEP = 2 | units.day
 BRIDGE_THREADING = None
 BRIDGE_METHOD = None  # SPLIT_4TH_S_M4
@@ -212,6 +213,12 @@ if __name__ == '__main__':
     if N_WORKERS:
         solver_init_kwargs['number_of_workers'] = N_WORKERS
     
+    solver_params = {}
+    if IAPETIAN_TIMESTEP_FRACTION is not None:
+        solver_params['timestep'] = iapetus_orbital_period / IAPETIAN_TIMESTEP_FRACTION  # Symple
+    if IAPETIAN_TIMESTEP_PARAM is not None:
+        solver_params['timestep_parameter'] = IAPETIAN_TIMESTEP_PARAM
+    
     if USE_BRIDGE:
         iapetus_index = get_index_from_name(system, 'iapetus')
 
@@ -223,12 +230,6 @@ if __name__ == '__main__':
                 channel_name='solar',
                 **{'redirection': REDIRECTION} if REDIRECTION else {}
             )
-
-        solver_params = {}
-        if IAPETIAN_TIMESTEP_FRACTION is not None:
-            solver_params['timestep'] = iapetus_orbital_period / IAPETIAN_TIMESTEP_FRACTION  # Symple
-        if IAPETIAN_TIMESTEP_PARAM is not None:
-            solver_params['timestep_parameter'] = IAPETIAN_TIMESTEP_PARAM
 
         with spinner('Initializing Iapetian system solver'):
             iapetian_solver, iapetian_converter = make_solver_and_channel(
@@ -256,6 +257,9 @@ if __name__ == '__main__':
 
     else:
         with spinner('Initializing (the only) solver'):
+            # Exclude the Sun
+            system.remove_particle(get_particle_by_name(system, 'sun'))
+
             solver, converter, channels = make_solver_and_channel(
                 SOLVER_DICT[IAPETIAN_SOLVER_NAME],
                 system,
@@ -318,7 +322,6 @@ if __name__ == '__main__':
                 duration=DURATION,
                 dt=dt,
                 gravity_to_particles_channels=channels['gravity_to_particles'],
-                particles_to_gravity_channels=channels['particles_to_gravity'],
                 stopping_condition=detector,
                 save_dir=save_dir,
                 code_dict={'only': solver},
@@ -395,10 +398,15 @@ if __name__ == '__main__':
     mfig, _ = plot_major_orbits(particle_set_list)
     mfig.savefig(save_dir / 'major_orbits.pdf')
 
-    efig, _ = plot_system_energy(
-        save_dir / 'solar_solver_table.ecsv',
-        save_dir / 'iapetian_solver_table.ecsv'
-    )
+    if USE_BRIDGE:
+        efig, _ = plot_system_energy(
+            save_dir / 'solar_solver_table.ecsv',
+            save_dir / 'iapetian_solver_table.ecsv'
+        )
+    else:
+        efig, _ = plot_system_energy(
+            save_dir / 'only_solver_table.ecsv'
+        )
     efig.savefig(save_dir / 'energy.pdf')
 
     logger.info('End of `main.py` reached')

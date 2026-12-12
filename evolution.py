@@ -58,7 +58,7 @@ def evolve_gravity(
     *,
     n_frames: int | None = None,
     gravity_to_particles_channels: CHANNEL_OR_TUPLE_TYPE,
-    particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE | None = None,
+    particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE = [],
     detect_collision: bool = False,
     save_dir: Path | str = None,
     nonstop: bool = False
@@ -91,7 +91,7 @@ def evolve_gravity(
     if not isinstance(gravity_to_particles_channels, (tuple, list)):
         gravity_to_particles_channels = (gravity_to_particles_channels,)
     
-    if particles_to_gravity_channels is not None:
+    if particles_to_gravity_channels:
         if not isinstance(particles_to_gravity_channels, (tuple, list)):
             particles_to_gravity_channels = (particles_to_gravity_channels,)
 
@@ -202,7 +202,7 @@ def evolve_with_stopping_condition(
     *,
     n_frames: int | None = None,
     gravity_to_particles_channels: CHANNEL_OR_TUPLE_TYPE,
-    particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE,
+    particles_to_gravity_channels: CHANNEL_OR_TUPLE_TYPE = [],
     stopping_condition: StoppingCondition = None,
     save_dir: Path | str = '',
     code_dict: dict[str, object] | None = None,
@@ -261,7 +261,7 @@ def evolve_with_stopping_condition(
     if not isinstance(gravity_to_particles_channels, (tuple, list)):
         gravity_to_particles_channels = (gravity_to_particles_channels,)
     
-    if particles_to_gravity_channels is not None:
+    if particles_to_gravity_channels:
         if not isinstance(particles_to_gravity_channels, (tuple, list)):
             particles_to_gravity_channels = (particles_to_gravity_channels,)
     
