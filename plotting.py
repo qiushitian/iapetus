@@ -442,19 +442,20 @@ def tripane_celluloid(
     save_pbar = tqdm(total=len(particle_set_list[::skip])) if tqdm else None
 
     # TODO would this work if I move it outside or even into deps.py?
-    def _save_progress_callback(current: int, total: int) -> None:
+    def _save_progress_callback(current: int, total: int | None) -> None:
         nonlocal save_pbar
         done = current + 1
         if tqdm:
             save_pbar.update(done - save_pbar.n)
         else:
-            percent = 100 * done / total if total else 100
-            end = '\n' if done >= total else ''
-            print(
-                f'\rSaving animation: {done}/{total} ({percent:.1f}%)',
-                end=end,
-                flush=True
-            )
+            if total:  # In case `total` is None
+                percent = 100 * done / total if total else 100
+                end = '\n' if done >= total else ''
+                print(
+                    f'\rSaving animation: {done}/{total} ({percent:.1f}%)',
+                    end=end,
+                    flush=True
+                )
 
     fig, ax_dict = get_tripane_fig_ax()
     camera = Camera(fig)

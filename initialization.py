@@ -328,6 +328,7 @@ def make_solver_and_channel(
     channels : dict[str, ParticleInformationChannel]
         A dictionary containing the channels to the gravitational solver.
     """
+    print('0', end='')
     def _add_channel(
         channel_dict: dict,
         key: str,
@@ -336,11 +337,14 @@ def make_solver_and_channel(
         if key in channel_dict:
             raise ValueError(f"Key '{key}' already exists.")
         channel_dict[key] = value
+    
+    print('#', end='')
 
     channel_created = False
     if channel_dict is None:
         channel_dict = {}
         channel_created = True
+    print('#', end='')
 
     if channel_name is None:
         channel_name = code.__name__
@@ -357,13 +361,14 @@ def make_solver_and_channel(
             # only have 1 particle in system.
             conv_length = particles.radius.sum()
 
+    print('#', end='')
     converter = nbody_system.nbody_to_si(conv_mass, conv_length)
-
+    print('#', end='')
     solver = code(converter, **kwargs)
-
+    print('#', end='')
     # copied the particles into the gravitational solver
     solver.particles.add_particles(particles)
-
+    print('#', end='')
     _add_channel(
         channel_dict, f'particles_to_{channel_name}',
         particles.new_channel_to(solver.particles)
@@ -372,7 +377,7 @@ def make_solver_and_channel(
         channel_dict, f'{channel_name}_to_particles',
         solver.particles.new_channel_to(particles)
     )
-
+    print('#', end='')
     for key, value in params.items():
         setattr(solver.parameters, key, value)
 

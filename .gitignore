@@ -2,6 +2,7 @@
 *.ipynb:Zone.Identifier
 output/*
 dev*
+**/*.out
 
 # AMUSE ignore
 __amuse_code_output/

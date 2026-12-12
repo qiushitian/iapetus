@@ -65,41 +65,42 @@ SAVE_DIR = Path('output/')
 SOLVER_DICT = {'Ph4': Ph4, 'Symple': Symple, 'Huayno': Huayno}
 
 SOLAR_SOLVER_NAME, IAPETIAN_SOLVER_NAME = 'Ph4', 'Symple'
-N_DEBRIS = 500
-INCLINATION = 45
-DURATION = 1000 | units.yr
-SNAP_EVERY = 2.1  # make a snal every _ period
-N_WORKERS = None  # Only affects the Iapetian solver
+N_DEBRIS = 50000
+INCLINATION = 135
+DURATION = 800 | units.yr
+SNAP_EVERY = 18.1  # make a snal every _ period
+N_WORKERS = 14  # Only affects the Iapetian solver
 INFALL_DETECTION = True
 USE_BRIDGE = True
 BRIDGE_TIMESTEP = 2 | units.day
 BRIDGE_THREADING = None
 BRIDGE_METHOD = None  # SPLIT_4TH_S_M4
 IAPETIAN_TIMESTEP_FRACTION = None  # 10  # 50  # symple
-IAPETIAN_TIMESTEP_PARAM = None  # 0  # 0.05  # ph4
+IAPETIAN_TIMESTEP_PARAM = None  # 0.05  # ph4
 TEST_PARTICLES = True
 EXPLICIT_SYNC = False
 REDIRECTION = 'file'  # None  # 'none' 'file'
 GPU = False
 GPU_ID = None  # -1
-NONSTOP = True
+NONSTOP = False
+SOCKET = True
 
 
 bridge_timestep_str = \
-    f'_bt{str(BRIDGE_TIMESTEP).replace('.', 'p').replace(' ', '')}' \
+    f'_bt{str(BRIDGE_TIMESTEP).replace(".", "p").replace(" ", "")}' \
     if USE_BRIDGE else ''
 
 SAVE_NAME = f"{'tstp' if TEST_PARTICLES else 'mass'}" \
     + (f'_{round(N_DEBRIS / 1000)}k' if N_DEBRIS >= 1000 else f'_{N_DEBRIS}') \
     + f'_{round(DURATION.number)}{DURATION.unit}' \
     + f'_{round(INCLINATION)}deg' \
-    + f'_snapEvery{str(SNAP_EVERY).replace('.', 'p')}' \
+    + f'_snapEvery{str(SNAP_EVERY).replace(".", "p")}' \
     + (f'_{SOLAR_SOLVER_NAME}{IAPETIAN_SOLVER_NAME}' if USE_BRIDGE else f'_{IAPETIAN_SOLVER_NAME}') \
     + bridge_timestep_str \
     + (f'_bdgThr{BRIDGE_THREADING}' if BRIDGE_THREADING is not None else '') \
     + (f'_{BRIDGE_METHOD.__qualname__}' if BRIDGE_METHOD is not None else '') \
     + (f'_timestep{IAPETIAN_TIMESTEP_FRACTION}' if IAPETIAN_TIMESTEP_FRACTION is not None else '') \
-    + (f'_eta{str(IAPETIAN_TIMESTEP_PARAM).replace('.', 'p')}' if IAPETIAN_TIMESTEP_PARAM is not None else '') \
+    + (f'_eta{str(IAPETIAN_TIMESTEP_PARAM).replace(".", "p")}' if IAPETIAN_TIMESTEP_PARAM is not None else '') \
     + ('_explicit-sync' if EXPLICIT_SYNC else '') \
     + ('_gpu' if GPU else '')
 
@@ -121,7 +122,7 @@ if __name__ == '__main__':
     )  # TODO split into amuse.log and iapetus.log
     logger = logging.getLogger(__name__)
 
-    ver_info = f'Python {sys.version.split(' | ')[0]}, ' \
+    ver_info = f'Python {sys.version.split(" | ")[0]}, ' \
         f'AMUSE {amuse.__version__}, ' \
         f'Astropy {astropy.__version__}, ' \
         f'Matplotlib {matplotlib.__version__}, ' \
@@ -211,6 +212,8 @@ if __name__ == '__main__':
         solver_init_kwargs['mode'] = 'gpu'
     if N_WORKERS:
         solver_init_kwargs['number_of_workers'] = N_WORKERS
+    if SOCKET:
+        solver_init_kwargs['channel_type'] ="sockets"
     
     if USE_BRIDGE:
         iapetus_index = get_index_from_name(system, 'iapetus')
@@ -224,11 +227,11 @@ if __name__ == '__main__':
                 **{'redirection': REDIRECTION} if REDIRECTION else {}
             )
 
-        solver_params = {}
-        if IAPETIAN_TIMESTEP_FRACTION is not None:
-            solver_params['timestep'] = iapetus_orbital_period / IAPETIAN_TIMESTEP_FRACTION  # Symple
-        if IAPETIAN_TIMESTEP_PARAM is not None:
-            solver_params['timestep_parameter'] = IAPETIAN_TIMESTEP_PARAM
+        # solver_params = {}
+        # if IAPETIAN_TIMESTEP_FRACTION is not None:
+        #     solver_params['timestep'] = iapetus_orbital_period / IAPETIAN_TIMESTEP_FRACTION  # Symple
+        # if IAPETIAN_TIMESTEP_PARAM is not None:
+        #     solver_params['timestep_parameter'] = IAPETIAN_TIMESTEP_PARAM
 
         with spinner('Initializing Iapetian system solver'):
             iapetian_solver, iapetian_converter = make_solver_and_channel(
@@ -236,7 +239,7 @@ if __name__ == '__main__':
                 system[iapetus_index :],
                 channel_dict=channels,
                 channel_name='iapetian',
-                params=solver_params,
+                # params=solver_params,
                 **solver_init_kwargs
             )
             if GPU_ID is not None:
@@ -260,7 +263,7 @@ if __name__ == '__main__':
                 SOLVER_DICT[IAPETIAN_SOLVER_NAME],
                 system,
                 channel_name='gravity',
-                params=solver_params,
+                # params=solver_params,
                 **solver_init_kwargs
             )
             if GPU_ID is not None:
@@ -379,7 +382,7 @@ if __name__ == '__main__':
     tripane_celluloid(
         particle_set_list,
         save_dir / 'tripane.mp4',
-        skip=max(1, int(n_frames) // 200),
+        # skip=max(1, int(n_frames) // 200),
         fps=18
     )
     print(f'Tripane animation saved to: {save_dir / "tripane.mp4"}')
