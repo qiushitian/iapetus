@@ -294,7 +294,7 @@ def make_solver_and_channel(
     channel_name: str | None = None,
     conv_mass: ScalarQuantity | None = None,
     conv_length: ScalarQuantity | None = None,
-    params: dict[str, Any] = {},
+    params: dict = {},
     **kwargs
 ) -> tuple[object, dict[str, ParticleInformationChannel]] | object:
     """

@@ -1,20 +1,23 @@
 import os
+import logging
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-# import uranusmoons as um
-# import visualastro as va
-from amuse.community.interface.common import CommonCode
 from amuse.community.ph4 import Ph4
-from amuse.couple.bridge import Bridge
+from amuse.community.symple import Symple
+from amuse.community.huayno import Huayno
 from amuse.datamodel import Particles, ParticleInformationChannel
-from amuse.ext.solarsystem import solar_system_in_time
-from amuse.ic.solar_system_moons import get_moons_for_planet
 from amuse.units.quantities import ScalarQuantity
 from amuse.units import units, constants, nbody_system
 from amuse.io import read_set_from_file, write_set_to_file
 
-from tqdm import tqdm
+try:
+    from tqdm import tqdm
+    NOTQ = False
+except ModuleNotFoundError:
+    tqdm = lambda x: x
+    NOTQ = True
 
 
 def save_snapshot(particles, time, index, outdir, prefix=''):
@@ -84,41 +87,62 @@ def make_system_simple(
 
 
 if __name__ == '__main__':
+    fn = 'para_test.log'
+    log_path = Path(fn)
+    if log_path.exists(): log_path.unlink()
+    logging.basicConfig(
+        filename=fn,
+        format='%(asctime)s\t%(levelname)s\t%(name)s\t%(message)s',
+        level=0
+    )
+    logger = logging.getLogger(__name__)
+
     outdir = 'output/elko-para-ph4'
 
-    system = make_system_simple(N=300)
+    system = make_system_simple(
+        N=10,
+        test_mass=0 | units.kg,
+        # tangential_fraction=1
+    )
     converter = nbody_system.nbody_to_si(system.mass.sum(), 1000 | units.km)
 
-    grav = Ph4(convert_nbody=converter, redirection='none', number_of_workers=5)
-    grav.parameters.timestep_parameter = 0.01
+    grav = Symple(
+        convert_nbody=converter, redirection='none',
+        # mode="SHARED2_COLLISION",
+        # number_of_workers=2,
+        # channel_type='sockets',
+        # hostname="127.0.0.56"
+    )
+    # grav.parameters.timestep_parameter = 0.01
     grav.particles.add_particles(system)
-    grav.commit_particles()
+    # grav.commit_particles()
 
     cd = grav.stopping_conditions.collision_detection
     cd.enable()
 
     channel = grav.particles.new_channel_to(system)
 
-    dt = 60 | units.s
-    end_time = 3 | units.hour
+    dt = 30 | units.minute
+    end_time = 2.5 | units.hour
     n_steps = round(end_time.value_in(units.s) / dt.value_in(units.s))
 
     save_snapshot(system, 0 | units.s, 0, outdir)
 
     for i in tqdm(range(1, n_steps + 1)):
         time = i * dt
+        # if NOTQ: print(time)
         while grav.model_time < time:
             grav.evolve_model(time)
             if cd.is_set():
                 p1, p2 = cd.particles(0), cd.particles(1)
                 for a_, b_ in zip(p1, p2):
                     debris = b_ if a_.mass > b_.mass else a_
-                    print(f'hit: {debris.key} at {grav.model_time.in_(units.s)}')
+                    # print(f'hit: {debris.key} at {grav.model_time.in_(units.s)}')
                     system[system.key == debris.key].collided = True
                     grav.particles.remove_particle(debris)
                 channel = grav.particles.new_channel_to(system)  # rebuild after removal
         channel.copy()
         save_snapshot(system, time, i, outdir)
 
-    print('collided:', system.collided.sum(), 'of', len(system) - 1)
+    # print('collided:', system.collided.sum(), 'of', len(system) - 1)
     grav.stop()
