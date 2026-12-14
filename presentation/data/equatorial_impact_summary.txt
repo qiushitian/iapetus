@@ -1,0 +1,47 @@
+
+equatorial_eccentric_10000_1d_f0.9_eta0.0005_bt1hr | spin 16 h
+Initial: 10000 | Iapetus: 981 | Subsatellite: 0 | Remaining: 9019
+Iapetus impact fraction: 9.8100%
+Subsatellite impact fraction: 0.0000%
+Predicted: 978 | Predicted that hit: 978
+Missing predicted: []
+Additional impactors: 3
+  debris_3233: initial clearance 88.918 m
+  debris_868: initial clearance 51.164 m
+  debris_9181: initial clearance 32.326 m
+Impact time (h): 1.500129 to 23.870788
+Max radius error (m): 52.744
+Latitude range (deg): 0.0000 to 0.0000
+Largest longitude gap (deg): 2.605
+Grazing-only gap (deg): 2.605
+Median bound a/a0: 0.999995
+Unbound osculating orbits: 0
+Centre-relative speed (m/s): 430.140 to 442.274
+Centre-relative angle (deg): 0.041 to 8.260
+Surface-relative speed (m/s): 350.990 to 362.098
+Surface-relative angle min/median/max (deg): 0.051 / 7.503 / 10.140
+Grazing: 946/981 (96.43%)
+Outward-moving events: 0
+Saved: output/equatorial_eccentric_10000_1d_f0.9_eta0.0005_bt1hr/impact_geometry_spin16h.ecsv
+
+equatorial_subsatellite_10000_7d_q0.01_eta0.0005_bt1hr | spin 16 h
+Initial: 10000 | Iapetus: 1223 | Subsatellite: 2420 | Remaining: 6357
+Iapetus impact fraction: 12.2300%
+Subsatellite impact fraction: 24.2000%
+Predicted: 0 | Predicted that hit: 0
+Missing predicted: []
+Additional impactors: 1223
+Impact time (h): 7.270038 to 167.827711
+Max radius error (m): 194.687
+Latitude range (deg): 0.0000 to 0.0000
+Largest longitude gap (deg): 55.569
+Grazing-only gap (deg): 55.569
+Median bound a/a0: 0.786354
+Unbound osculating orbits: 0
+Centre-relative speed (m/s): 470.256 to 487.263
+Centre-relative angle (deg): 0.571 to 34.577
+Surface-relative speed (m/s): 402.581 to 408.530
+Surface-relative angle min/median/max (deg): 0.684 / 17.777 / 40.974
+Grazing: 308/1223 (25.18%)
+Outward-moving events: 0
+Saved: output/equatorial_subsatellite_10000_7d_q0.01_eta0.0005_bt1hr/impact_geometry_spin16h.ecsv

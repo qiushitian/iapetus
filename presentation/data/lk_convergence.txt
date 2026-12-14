@@ -1,0 +1,18 @@
+
+ pilot_100_45deg_250yr_eta0.0005_bt6hr
+Total impacts: 27
+Common impactors: 27
+Missing original impactors: [np.str_('debris_76'), np.str_('debris_93')]
+Additional impactors: []
+Jaccard similarity: 0.9310344827586207
+First impact: 26.150062290921994 yr
+Last impact: 182.82355821988997 yr
+
+ pilot_100_45deg_250yr_eta0.001_bt3hr
+Total impacts: 27
+Common impactors: 26
+Missing original impactors: [np.str_('debris_28'), np.str_('debris_88'), np.str_('debris_90')]
+Additional impactors: [np.str_('debris_58')]
+Jaccard similarity: 0.8666666666666667
+First impact: 136.1054461470454 yr
+Last impact: 214.02285748757825 yr
